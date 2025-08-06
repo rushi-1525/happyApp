@@ -1,0 +1,43 @@
+// lib/screens/auth_wrapper.dart
+
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:happay_flutter/providers/auth_provider.dart';
+import 'package:happay_flutter/screens/admin_screen.dart';
+import 'package:happay_flutter/screens/login_screen.dart';
+import 'package:happay_flutter/screens/user_screen.dart';
+
+class AuthWrapper extends StatelessWidget {
+  const AuthWrapper({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    // AuthProvider को सुनें। जब भी इसमें बदलाव होगा (notifyListeners), यह विजेट फिर से बनेगा।
+    final authProvider = context.watch<AuthProvider>();
+
+    // केस 1: जब हम अभी भी जांच कर रहे हैं कि उपयोगकर्ता लॉग इन है या नहीं
+    if (authProvider.isLoading) {
+      return const Scaffold(
+        body: Center(
+          child: CircularProgressIndicator(),
+        ),
+      );
+    }
+
+    // केस 2: उपयोगकर्ता लॉग इन है
+    if (authProvider.isLoggedIn) {
+      // अब जांचें कि उपयोगकर्ता का रोल क्या है
+      if (authProvider.userModel?.role == 'admin') {
+        // अगर रोल 'admin' है, तो AdminScreen दिखाएं
+        return  AdminScreen();
+      } else {
+        // किसी भी अन्य मामले में (जैसे रोल 'user' है या अभी तक लोड नहीं हुआ है), UserScreen दिखाएं
+        return UserScreen();
+      }
+    }
+
+    // केस 3: उपयोगकर्ता लॉग इन नहीं है
+    // LoginScreen दिखाएं
+    return  LoginScreen();
+  }
+}
