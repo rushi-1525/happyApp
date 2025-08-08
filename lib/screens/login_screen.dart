@@ -1,153 +1,219 @@
-// lib/screens/login_screen.dart
+// lib/screens/login_screen.dart (ग्लासमॉर्फिज्म और एनिमेशन के साथ)
 
+import 'dart:ui'; // BackdropFilter के लिए ज़रूरी
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:happay_flutter/providers/auth_provider.dart';
 
 class LoginScreen extends StatefulWidget {
+  const LoginScreen({super.key});
+
   @override
   _LoginScreenState createState() => _LoginScreenState();
 }
 
-class _LoginScreenState extends State<LoginScreen> {
+class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
 
-  // <<< isLoading स्टेट अब AuthProvider से आएगा
-  // bool _isLoading = false; को हटा दें
+  // एनिमेशन के लिए कंट्रोलर्स
+  late AnimationController _entryAnimationController;
+  late Animation<double> _fadeAnimation;
+  late Animation<Offset> _slideAnimation;
+  late AnimationController _gradientController;
+
+  @override
+  void initState() {
+    super.initState();
+    // प्रवेश एनिमेशन के लिए सेटअप
+    _entryAnimationController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1000),
+    );
+
+    _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(parent: _entryAnimationController, curve: Curves.easeIn),
+    );
+    _slideAnimation = Tween<Offset>(begin: const Offset(0, 0.5), end: Offset.zero).animate(
+      CurvedAnimation(parent: _entryAnimationController, curve: Curves.easeOutCubic),
+    );
+
+    // ग्रेडिएंट एनिमेशन के लिए सेटअप
+    _gradientController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 10),
+    )..repeat(reverse: true);
+
+    _entryAnimationController.forward();
+  }
 
   @override
   void dispose() {
+    _entryAnimationController.dispose();
+    _gradientController.dispose();
     _emailController.dispose();
     _passwordController.dispose();
     super.dispose();
   }
 
-  // === LOGIN LOGIC KO PURI TARAH SE BADAL DIYA GAYA HAI ===
-  // यह अब बहुत सरल और सही है।
   Future<void> _handleLogin() async {
-    if (!_formKey.currentState!.validate()) {
-      return;
-    }
-
-    // AuthProvider को एक्सेस करें
+    FocusScope.of(context).unfocus();
+    if (!_formKey.currentState!.validate()) return;
     final authProvider = context.read<AuthProvider>();
-
     try {
-      // बस AuthProvider के signIn मेथड को कॉल करें। बाकी सब वह खुद करेगा।
       await authProvider.signIn(
         _emailController.text.trim().toLowerCase(),
         _passwordController.text.trim(),
       );
-
-      // सफल होने पर, AuthWrapper अपने आप नेविगेट कर देगा।
-      // हमें यहाँ Navigator.push... कॉल करने की कोई जरूरत नहीं है।
-
     } catch (e) {
-      // अगर AuthProvider कोई एरर फेंकता है, तो उसे दिखाएं
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(authProvider.error ?? 'An unknown error occurred.'),
-          backgroundColor: Colors.redAccent,
-        ),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(authProvider.error ?? 'An unknown error occurred.'),
+            backgroundColor: Colors.redAccent.withOpacity(0.8),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    // AuthProvider को सुनें ताकि isLoading स्टेट मिल सके
     final authProvider = context.watch<AuthProvider>();
 
     return Scaffold(
-      backgroundColor: Colors.grey[100],
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 24.0),
-            child: Form(
-              key: _formKey,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // ... आपका UI कोड बहुत अच्छा है, उसे वैसे ही रखें ...
-                  Icon(Icons.lock_outline, size: 60, color: Colors.blueAccent),
-                  SizedBox(height: 16),
-                  Text('Welcome Back!', textAlign: TextAlign.center, style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: Colors.grey[800])),
-                  SizedBox(height: 8),
-                  Text('Sign in to continue', textAlign: TextAlign.center, style: TextStyle(fontSize: 16, color: Colors.grey[600])),
-                  SizedBox(height: 40),
-
-                  TextFormField(
-                    controller: _emailController,
-                    decoration: InputDecoration(labelText: 'Email', prefixIcon: Icon(Icons.email_outlined), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
-                    keyboardType: TextInputType.emailAddress,
-                    validator: (value) {
-                      if (value == null || value.isEmpty || !value.contains('@')) {
-                        return 'Please enter a valid email';
-                      }
-                      return null;
-                    },
+      body: Stack(
+        children: [
+          // 1. एनिमेटेड बैकग्राउंड ग्रेडिएंट
+          AnimatedBuilder(
+            animation: _gradientController,
+            builder: (context, child) {
+              return Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: const [Color(0xFF6DD5FA), Color(0xFF2980B9), Color(0xFF8A2387)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    stops: [0.0, 0.5 + _gradientController.value * 0.2, 1.0],
                   ),
-                  SizedBox(height: 16),
-
-                  TextFormField(
-                    controller: _passwordController,
-                    obscureText: true,
-                    decoration: InputDecoration(labelText: 'Password', prefixIcon: Icon(Icons.vpn_key_outlined), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
-                    validator: (value) {
-                      if (value == null || value.isEmpty) {
-                        return 'Password cannot be empty';
-                      }
-                      return null;
-                    },
+                ),
+              );
+            },
+          ),
+          
+          // 2. लॉगिन फॉर्म और कंटेंट
+          SafeArea(
+            child: Center(
+              child: FadeTransition(
+                opacity: _fadeAnimation,
+                child: SlideTransition(
+                  position: _slideAnimation,
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(horizontal: 24.0),
+                    child: _buildGlassmorphicCard(authProvider),
                   ),
-                  SizedBox(height: 24),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
-                  // लोडर और बटन को AuthProvider के isLoading से कंट्रोल करें
-                  authProvider.isLoading
-                      ? Center(child: CircularProgressIndicator())
-                      : ElevatedButton(
+  // 3. ग्लासमॉर्फिज्म कार्ड विजेट
+  Widget _buildGlassmorphicCard(AuthProvider authProvider) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(25),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
+        child: Container(
+          padding: const EdgeInsets.all(24.0),
+          decoration: BoxDecoration(
+            color: Colors.white.withOpacity(0.15),
+            borderRadius: BorderRadius.circular(25),
+            border: Border.all(color: Colors.white.withOpacity(0.2), width: 1.5),
+          ),
+          child: Form(
+            key: _formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('😊', style: TextStyle(fontSize: 60)),
+                const SizedBox(height: 16),
+                const Text('Welcome Back', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: Colors.white)),
+                const SizedBox(height: 8),
+                Text('Sign in to your happy space', style: TextStyle(fontSize: 16, color: Colors.white.withOpacity(0.8))),
+                const SizedBox(height: 30),
+
+                // ईमेल और पासवर्ड फील्ड्स
+                _buildTextField(controller: _emailController, hintText: 'Email', icon: Icons.email_outlined, validator: (v) => (v == null || !v.contains('@')) ? 'Enter a valid email' : null),
+                const SizedBox(height: 20),
+                _buildTextField(controller: _passwordController, hintText: 'Password', icon: Icons.lock_outline, obscureText: true, validator: (v) => (v == null || v.isEmpty) ? 'Enter your password' : null),
+                const SizedBox(height: 30),
+
+                // लॉगिन बटन
+                authProvider.isLoading
+                    ? const CircularProgressIndicator(color: Colors.white)
+                    : SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton(
                           onPressed: _handleLogin,
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.blueAccent,
-                            padding: EdgeInsets.symmetric(vertical: 16),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            backgroundColor: Colors.white,
+                            foregroundColor: const Color(0xFF2980B9),
+                            padding: const EdgeInsets.symmetric(vertical: 16),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
+                            elevation: 8,
+                            shadowColor: Colors.black.withOpacity(0.3),
                           ),
-                          child: Text('Sign In', style: TextStyle(fontSize: 18, color: Colors.white)),
+                          child: const Text('Sign In', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                         ),
-                  SizedBox(height: 20),
-
-                  GestureDetector(
-                    onTap: () {
-                      if (!authProvider.isLoading) {
-                        Navigator.pushNamed(context, '/signup');
-                      }
-                    },
-                    child: Text.rich(
-                      TextSpan(
-                        text: "New here? ",
-                        style: TextStyle(color: Colors.grey[700]),
-                        children: [
-                          TextSpan(
-                            text: 'Create Account',
-                            style: TextStyle(color: Colors.blueAccent, fontWeight: FontWeight.bold),
-                          ),
-                        ],
                       ),
-                      textAlign: TextAlign.center,
+                const SizedBox(height: 24),
+                
+                // साइन अप लिंक
+                GestureDetector(
+                  onTap: () => authProvider.isLoading ? null : Navigator.pushNamed(context, '/signup'),
+                  child: Text.rich(
+                    TextSpan(
+                      text: "Don't have an account? ",
+                      style: TextStyle(color: Colors.white.withOpacity(0.8)),
+                      children: const [
+                        TextSpan(text: 'Sign Up', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, decoration: TextDecoration.underline, decorationColor: Colors.white)),
+                      ],
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
       ),
     );
   }
-}
 
-// <<< --- यहाँ से उन सभी प्लेसहोल्डर स्क्रीन्स को डिलीट कर दिया गया है --- >>>
+  // 4. सुंदर टेक्स्ट फील्ड बनाने के लिए हेल्पर
+  Widget _buildTextField({required TextEditingController controller, required String hintText, required IconData icon, bool obscureText = false, String? Function(String?)? validator}) {
+    return TextFormField(
+      controller: controller,
+      obscureText: obscureText,
+      style: const TextStyle(color: Colors.white),
+      decoration: InputDecoration(
+        hintText: hintText,
+        hintStyle: TextStyle(color: Colors.white.withOpacity(0.7)),
+        prefixIcon: Icon(icon, color: Colors.white.withOpacity(0.8)),
+        filled: true,
+        fillColor: Colors.transparent,
+        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(30), borderSide: BorderSide(color: Colors.white.withOpacity(0.3))),
+        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(30), borderSide: const BorderSide(color: Colors.white, width: 2)),
+        errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(30), borderSide: const BorderSide(color: Colors.yellowAccent, width: 1.5)),
+        focusedErrorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(30), borderSide: const BorderSide(color: Colors.yellowAccent, width: 2)),
+        errorStyle: const TextStyle(color: Colors.yellowAccent, fontWeight: FontWeight.bold),
+      ),
+      validator: validator,
+    );
+  }
+}

@@ -1,8 +1,10 @@
-// lib/providers/auth_provider.dart
+// lib/providers/auth_provider.dart (पुश नोटिफिकेशन के लिए अपडेट किया हुआ)
 
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:firebase_auth/firebase_auth.dart' as firebase;
+import 'package:cloud_firestore/cloud_firestore.dart'; // <<<--- जोड़ें
+import 'package:firebase_messaging/firebase_messaging.dart'; // <<<--- जोड़ें
 import 'package:happay_flutter/models/user_model.dart';
 import 'package:happay_flutter/services/auth_service.dart';
 
@@ -11,17 +13,22 @@ class AuthProvider extends ChangeNotifier {
   late final StreamSubscription<firebase.User?> _authStateSubscription;
 
   UserModel? _userModel;
-  // isLoading की शुरुआती वैल्यू true रखें ताकि ऐप खुलने पर initial check के लिए लोडर दिखे।
   bool _isLoading = true;
   String? _error;
 
   AuthProvider({required AuthService authService}) : _authService = authService {
-    // कंस्ट्रक्टर में auth state को सुनें। यह ऐप के शुरू होते ही चलेगा।
     _authStateSubscription =
         _authService.authStateChanges.listen(_onAuthStateChanged);
+    
+    Future.delayed(const Duration(seconds: 10), () {
+      if (_isLoading) {
+        _isLoading = false;
+        _error = 'Authentication check timeout.';
+        notifyListeners();
+      }
+    });
   }
 
-  // Getters
   UserModel? get userModel => _userModel;
   bool get isLoading => _isLoading;
   String? get error => _error;
@@ -33,42 +40,51 @@ class AuthProvider extends ChangeNotifier {
     super.dispose();
   }
 
-  // === यह फंक्शन आपके स्टेट मैनेजमेंट का दिल है ===
-  // जब भी यूजर लॉग इन या लॉग आउट होगा, यह अपने आप चलेगा।
   void _onAuthStateChanged(firebase.User? firebaseUser) async {
     if (firebaseUser == null) {
-      // यूजर लॉग आउट हो गया है
       _userModel = null;
-      _isLoading = false; // जांच पूरी हुई
+      _isLoading = false;
       notifyListeners();
     } else {
-      // यूजर लॉग इन है, उसका प्रोफाइल Firestore से लाओ
       await _fetchAndSetUser(firebaseUser.uid);
-      _isLoading = false; // प्रोफाइल लाने के बाद ही लोडिंग खत्म करें
+      // <<<--- लॉग इन होने के बाद टोकन को सेव करें --- >>>
+      await _saveTokenToDatabase(firebaseUser.uid);
+      _isLoading = false;
       notifyListeners();
     }
   }
   
-  // Firestore से यूजर का डेटा और रोल लाने वाला फंक्शन
+  // <<<--- यह नया फंक्शन जोड़ें --- >>>
+  Future<void> _saveTokenToDatabase(String uid) async {
+    try {
+      final token = await FirebaseMessaging.instance.getToken();
+      if (token != null) {
+        // user डॉक्यूमेंट को अपडेट करें, अगर वह मौजूद नहीं है तो उसे बनाएं नहीं
+        await FirebaseFirestore.instance.collection('users').doc(uid).update({
+          'fcmToken': token,
+          'lastTokenUpdate': FieldValue.serverTimestamp(),
+        });
+        print('FCM token saved to Firestore for user: $uid');
+      }
+    } catch (e) {
+      print("Failed to save FCM token: $e");
+      // यहाँ हम एरर को अनदेखा कर सकते हैं ताकि ऐप क्रैश न हो
+    }
+  }
+
   Future<void> _fetchAndSetUser(String uid) async {
     try {
-      // AuthService का उपयोग करें
       _userModel = await _authService.getUserProfile(uid);
     } catch (e) {
       print("Failed to fetch user profile: $e");
-      // अगर प्रोफाइल नहीं मिलता है, तो सुरक्षा के लिए साइन आउट कर दें
       await signOut();
       _userModel = null;
     }
   }
 
-  // === Auth एक्शन अब और भी सरल हो गए हैं ===
-
   Future<void> signIn(String email, String password) async {
-    // यह फंक्शन अब केवल ऑथेंटिकेशन को ट्रिगर करेगा।
     await _performAuthAction(() async {
       await _authService.signInWithEmailAndPassword(email, password);
-      // सफल होने पर, _onAuthStateChanged अपने आप बाकी का काम कर देगा।
     });
   }
 
@@ -78,25 +94,29 @@ class AuthProvider extends ChangeNotifier {
     });
   }
 
-  // साइन आउट फंक्शन
   Future<void> signOut() async {
+    // <<<--- साइन आउट होने पर टोकन को हटाने का लॉजिक जोड़ें --- >>>
+    if (_userModel != null) {
+      try {
+        await FirebaseFirestore.instance.collection('users').doc(_userModel!.uid).update({
+          'fcmToken': FieldValue.delete(),
+        });
+        print('FCM token removed on sign out.');
+      } catch (e) {
+        print('Could not remove FCM token on sign out: $e');
+      }
+    }
     await _authService.signOut();
-    // _userModel को null पर सेट करने और notifyListeners() को कॉल करने का काम
-    // अब _onAuthStateChanged खुद कर लेगा, जिससे कोड और भी साफ हो जाता है।
   }
 
-  // यह हेल्पर फंक्शन अब रेस कंडीशन को हैंडल करने के लिए सही है।
   Future<void> _performAuthAction(Future<void> Function() action) async {
     _isLoading = true;
     _error = null;
     notifyListeners();
-
     try {
       await action();
-  
     } catch (e) {
       _error = e.toString().replaceFirst('Exception: ', '');
-     
       _isLoading = false;
       notifyListeners();
     }

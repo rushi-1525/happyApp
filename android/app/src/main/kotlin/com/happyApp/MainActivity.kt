@@ -1,4 +1,4 @@
-package com.example.happay_flutter
+package com.happyApp
 
 import io.flutter.embedding.android.FlutterActivity
 

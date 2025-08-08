@@ -1,11 +1,18 @@
-// lib/screens/admin_screen.dart
+// lib/screens/admin_screen.dart (नामों के टकराव के लिए सही किया हुआ अंतिम कोड)
 
+import 'dart:typed_data';
+import 'dart:ui';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
+import 'package:collection/collection.dart';
+import 'package:csv/csv.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:file_saver/file_saver.dart';
+import 'package:open_filex/open_filex.dart';
 
-// <<< --- PROVIDER और AuthProvider को इम्पोर्ट करें --- >>>
 import 'package:happay_flutter/providers/auth_provider.dart';
 import 'package:happay_flutter/models/mood_response_model.dart';
 import 'package:happay_flutter/models/notification_model.dart';
@@ -17,202 +24,158 @@ class AdminScreen extends StatefulWidget {
   State<AdminScreen> createState() => _AdminScreenState();
 }
 
-class _AdminScreenState extends State<AdminScreen>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _animationController;
+class _AdminScreenState extends State<AdminScreen> with TickerProviderStateMixin {
+  late AnimationController _entryAnimationController;
   late Animation<double> _fadeAnimation;
+  late Animation<Offset> _slideAnimation;
+  late AnimationController _gradientController;
 
   @override
   void initState() {
     super.initState();
-    _animationController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 600),
-    );
-    _fadeAnimation =
-        CurvedAnimation(parent: _animationController, curve: Curves.easeOut);
-    _animationController.forward();
+    _entryAnimationController = AnimationController(vsync: this, duration: const Duration(milliseconds: 800));
+    _fadeAnimation = CurvedAnimation(parent: _entryAnimationController, curve: Curves.easeIn);
+    _slideAnimation = Tween<Offset>(begin: const Offset(0, 0.2), end: Offset.zero).animate(CurvedAnimation(parent: _entryAnimationController, curve: Curves.easeOut));
+    _gradientController = AnimationController(vsync: this, duration: const Duration(seconds: 10))..repeat(reverse: true);
+    _entryAnimationController.forward();
   }
 
   @override
   void dispose() {
-    _animationController.dispose();
+    _entryAnimationController.dispose();
+    _gradientController.dispose();
     super.dispose();
+  }
+  
+  Future<void> _exportToCsv() async {
+    if (!kIsWeb) {
+      var status = await Permission.storage.status;
+      if (!status.isGranted) {
+        status = await Permission.storage.request();
+      }
+      if (!status.isGranted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Storage permission is required.'), behavior: SnackBarBehavior.floating));
+        return;
+      }
+    }
+    
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Exporting data...'), behavior: SnackBarBehavior.floating));
+    
+    final querySnapshot = await FirebaseFirestore.instance.collection('moodResponses').orderBy('timestamp', descending: true).get();
+    final responses = querySnapshot.docs.map((doc) => MoodResponseModel.fromMap(doc.id, doc.data())).toList();
+    
+    if (responses.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No data to export.'), behavior: SnackBarBehavior.floating));
+      return;
+    }
+
+    List<List<dynamic>> rows = [];
+    rows.add(['Date', 'Time', 'Email', 'Name', 'Mood', 'Prompt']);
+    for (var res in responses) {
+      rows.add([
+        DateFormat('yyyy-MM-dd').format(res.timestamp),
+        DateFormat.jm().format(res.timestamp),
+        res.email,
+        res.userName ?? 'N/A',
+        res.mood,
+        res.prompt.isNotEmpty ? res.prompt : 'N/A'
+      ]);
+    }
+
+    String csv = const ListToCsvConverter().convert(rows);
+    
+    try {
+      String fileName = 'mood_responses_${DateFormat('yyyyMMdd_HHmmss').format(DateTime.now())}.csv';
+      final bytes = Uint8List.fromList(csv.codeUnits);
+      
+      String? path = await FileSaver.instance.saveFile(
+        name: fileName,
+        bytes: bytes,
+        ext: 'csv',
+        mimeType: MimeType.csv,
+      );
+      
+      if (path != null || kIsWeb) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('File saved to Downloads'),
+            duration: const Duration(seconds: 5),
+            action: (!kIsWeb && path != null) 
+              ? SnackBarAction(label: 'OPEN', onPressed: () => OpenFilex.open(path))
+              : null,
+          )
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('File saving cancelled.'), behavior: SnackBarBehavior.floating));
+      }
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error saving file: $e'), behavior: SnackBarBehavior.floating));
+    }
   }
 
   String _getEmoji(String? mood) {
-    switch (mood) {
-      case 'Happy': return '😀';
-      case 'Okay': return '🙂';
-      case 'Neutral': return '😐';
-      case 'Sad': return '😢';
-      case 'Angry': return '😠';
-      default: return '📝';
-    }
+    switch (mood) { case 'Happy': return '😀'; case 'Okay': return '🙂'; case 'Neutral': return '😐'; case 'Sad': return '😢'; case 'Angry': return '😠'; default: return '📝'; }
+  }
+
+  void _showCustomDialog({required String title, required Widget content, required VoidCallback onConfirm}) {
+    showDialog(context: context, barrierColor: Colors.black.withOpacity(0.5), builder: (context) => BackdropFilter(filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5), child: AlertDialog(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)), backgroundColor: Colors.white.withOpacity(0.9), title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold)), content: content, actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel', style: TextStyle(color: Colors.grey))), ElevatedButton(onPressed: onConfirm, style: ElevatedButton.styleFrom(backgroundColor: Theme.of(context).primaryColor, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))), child: const Text('Confirm', style: TextStyle(color: Colors.white)))])));
   }
 
   void _showInviteUserDialog() {
     final inviteEmailController = TextEditingController();
-    showDialog(
-      context: context,
-      builder: (context) {
-        // यह कोड सही है, कोई बदलाव नहीं
-        return AlertDialog(
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Text('Invite User'),
-          content: TextField(
-            controller: inviteEmailController,
-            decoration: const InputDecoration(
-              labelText: 'User Email',
-              border: OutlineInputBorder(),
-            ),
-            keyboardType: TextInputType.emailAddress,
-            autofillHints: const [AutofillHints.email],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: () async {
-                if (inviteEmailController.text.isNotEmpty) {
-                  await FirebaseFirestore.instance.collection('users').add({
-                    'email': inviteEmailController.text.trim().toLowerCase(),
-                    'role': 'user',
-                    'invitedBy': 'admin',
-                    'createdAt': FieldValue.serverTimestamp(),
-                  });
-                  Navigator.of(context).pop();
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('User invited successfully!')),
-                  );
-                }
-              },
-              child: const Text('Invite'),
-            ),
-          ],
-        );
-      },
-    );
+    _showCustomDialog(title: 'Invite User', content: TextField(controller: inviteEmailController, decoration: const InputDecoration(labelText: 'User Email', border: OutlineInputBorder(), prefixIcon: Icon(Icons.email_outlined))), onConfirm: () async {if (inviteEmailController.text.isNotEmpty) {await FirebaseFirestore.instance.collection('users').add({'email': inviteEmailController.text.trim().toLowerCase(), 'role': 'user', 'invitedBy': 'admin', 'createdAt': FieldValue.serverTimestamp()}); Navigator.of(context).pop(); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('User invited successfully!'), backgroundColor: Colors.green));}});
   }
 
   void _showSendPromptDialog() {
     final promptTextController = TextEditingController();
-    showDialog(
-      context: context,
-      builder: (context) {
-        // यह कोड सही है, कोई बदलाव नहीं
-        return AlertDialog(
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Text('Send Custom Prompt'),
-          content: TextField(
-            controller: promptTextController,
-            decoration: const InputDecoration(
-              labelText: 'Type your prompt here',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: () async {
-                if (promptTextController.text.isNotEmpty) {
-                  await FirebaseFirestore.instance.collection('notifications').add({
-                    'message': promptTextController.text.trim(),
-                    'timestamp': FieldValue.serverTimestamp(),
-                    'active': true,
-                  });
-                  Navigator.of(context).pop();
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Mood prompt sent!')),
-                  );
-                }
-              },
-              child: const Text('Send'),
-            ),
-          ],
-        );
-      },
-    );
+    _showCustomDialog(title: 'Send Custom Prompt', content: TextField(controller: promptTextController, decoration: const InputDecoration(labelText: 'Type your prompt here', border: OutlineInputBorder(), prefixIcon: Icon(Icons.message_outlined))), onConfirm: () async {if (promptTextController.text.isNotEmpty) {await FirebaseFirestore.instance.collection('notifications').add({'message': promptTextController.text.trim(), 'timestamp': FieldValue.serverTimestamp(), 'active': true}); Navigator.of(context).pop(); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Mood prompt sent!'), backgroundColor: Colors.green));}});
   }
 
-  // === LOGOUT FUNCTION KO USER SCREEN KI TARAH UPDATE KIYA GAYA HAI ===
   Future<void> _handleLogout() async {
-    // बस AuthProvider से signOut को कॉल करें।
-    // AuthWrapper का लॉजिक अपने आप यूजर को /login पर भेज देगा।
-    // आपको Navigator को मैन्युअल रूप से मैनेज करने की कोई जरूरत नहीं है।
     await context.read<AuthProvider>().signOut();
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF9F9F9),
+      extendBodyBehindAppBar: true,
+      appBar: AppBar(
+        title: const Text('Dashboard', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white, shadows: [Shadow(blurRadius: 2, color: Colors.black26)])),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        actions: [
+          IconButton(icon: const Icon(Icons.downloading, color: Colors.white), onPressed: _exportToCsv, tooltip: 'Export to CSV'),
+          IconButton(icon: const Icon(Icons.logout, color: Colors.white), onPressed: _handleLogout, tooltip: 'Logout'),
+        ],
+      ),
       body: Stack(
         children: [
+          AnimatedBuilder(
+            animation: _gradientController,
+            builder: (context, child) => Container(decoration: BoxDecoration(gradient: LinearGradient(colors: [Colors.deepPurple.shade300, Colors.blue.shade400, Colors.green.shade300], begin: Alignment.topLeft, end: Alignment.bottomRight, stops: [0.0, _gradientController.value, 1.0]))),
+          ),
           SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20.0),
-              child: FadeTransition(
-                opacity: _fadeAnimation,
+            child: FadeTransition(
+              opacity: _fadeAnimation,
+              child: SlideTransition(
+                position: _slideAnimation,
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     const SizedBox(height: 20),
-                    Text(
-                      '📊 Mood Dashboard',
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
-                            color: Colors.black87,
-                          ),
-                    ),
-                    const SizedBox(height: 20),
-                    ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF00B894),
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                      onPressed: _showSendPromptDialog,
-                      child: const Text(
-                        'Send Mood Prompt',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 16,
-                            color: Colors.white),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16.0),
+                      child: ElevatedButton.icon(
+                        icon: const Icon(Icons.send, color: Colors.white),
+                        label: const Text('Send Mood Prompt', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+                        style: ElevatedButton.styleFrom(backgroundColor: Colors.white.withOpacity(0.25), padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 24), shape: const StadiumBorder(), side: BorderSide(color: Colors.white.withOpacity(0.5)), elevation: 0),
+                        onPressed: _showSendPromptDialog,
                       ),
                     ),
                     _buildLatestPromptWidget(),
                     const SizedBox(height: 10),
-                    Expanded(child: _buildResponsesList()),
+                    Expanded(child: _buildGroupedResponsesList()),
                   ],
                 ),
-              ),
-            ),
-          ),
-          Positioned(
-            bottom: 30,
-            left: 30,
-            child: ElevatedButton.icon(
-              icon: const Icon(Icons.logout, color: Colors.white),
-              label: const Text('Logout', style: TextStyle(color: Colors.white)),
-              onPressed: _handleLogout, // <<< --- यह अब सही और सरल फंक्शन को कॉल कर रहा है
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.redAccent,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
               ),
             ),
           ),
@@ -220,102 +183,20 @@ class _AdminScreenState extends State<AdminScreen>
       ),
       floatingActionButton: FloatingActionButton(
         onPressed: _showInviteUserDialog,
-        backgroundColor: Theme.of(context).primaryColor,
-        child: const Icon(Icons.add, color: Colors.white),
+        backgroundColor: Colors.white,
         tooltip: 'Invite User',
+        child: Icon(Icons.add, color: Colors.deepPurple.shade400),
       ),
     );
   }
 
   Widget _buildLatestPromptWidget() {
-    // यह विजेट सही है, इसमें कोई बदलाव नहीं
-    final stream = FirebaseFirestore.instance
-        .collection('notifications')
-        .orderBy('timestamp', descending: true)
-        .limit(1)
-        .snapshots();
-    return StreamBuilder<QuerySnapshot>(
-        stream: stream,
-        builder: (context, snapshot) {
-          if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-            return const SizedBox.shrink();
-          }
-          final prompt = NotificationModel.fromSnapshot(snapshot.data!.docs.first);
-          return Container(
-            margin: const EdgeInsets.symmetric(vertical: 10),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0xFFDFF9FB),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(
-              'Last Prompt: ${prompt.message}',
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: Color(0xFF0984E3),
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          );
-        });
+    final stream = FirebaseFirestore.instance.collection('notifications').orderBy('timestamp', descending: true).limit(1).snapshots();
+    return StreamBuilder<QuerySnapshot>(stream: stream, builder: (context, snapshot) {if (!snapshot.hasData || snapshot.data!.docs.isEmpty) return const SizedBox.shrink(); final prompt = NotificationModel.fromSnapshot(snapshot.data!.docs.first); return Padding(padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 10.0), child: ClipRRect(borderRadius: BorderRadius.circular(12), child: BackdropFilter(filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5), child: Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: Colors.black.withOpacity(0.2), borderRadius: BorderRadius.circular(12)), child: Text('Last Prompt: ${prompt.message}', textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold))))));});
   }
 
-  Widget _buildResponsesList() {
-    // यह विजेट भी सही है, इसमें कोई बदलाव नहीं
-    final stream = FirebaseFirestore.instance
-        .collection('moodResponses')
-        .orderBy('timestamp', descending: true)
-        .snapshots();
-    return StreamBuilder<QuerySnapshot>(
-        stream: stream,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-            return const Center(child: Text('No mood responses yet.'));
-          }
-          final responses = snapshot.data!.docs.map((doc) {
-            final data = doc.data() as Map<String, dynamic>;
-            return MoodResponseModel.fromMap(doc.id, data);
-          }).toList();
-          return ListView.builder(
-              itemCount: responses.length,
-              itemBuilder: (context, index) {
-                final response = responses[index];
-                final time = DateFormat.jm().format(response.timestamp);
-                return Card(
-                  elevation: 3,
-                  margin: const EdgeInsets.symmetric(vertical: 8),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: ListTile(
-                    leading: Text(_getEmoji(response.mood), style: const TextStyle(fontSize: 42)),
-                    title: Text(
-                      response.email,
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    subtitle: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('${response.mood} at $time'),
-                        if (response.prompt.isNotEmpty && response.prompt != 'N/A')
-                          Padding(
-                            padding: const EdgeInsets.only(top: 4.0),
-                            child: Text(
-                              'Prompt: "${response.prompt}"',
-                              style: const TextStyle(
-                                fontStyle: FontStyle.italic,
-                                color: Colors.grey,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                );
-              });
-        });
+  Widget _buildGroupedResponsesList() {
+    final stream = FirebaseFirestore.instance.collection('moodResponses').orderBy('timestamp', descending: true).snapshots();
+    return StreamBuilder<QuerySnapshot>(stream: stream, builder: (context, snapshot) {if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator(color: Colors.white)); if (!snapshot.hasData || snapshot.data!.docs.isEmpty) return Center(child: Text('No mood responses yet.', style: TextStyle(color: Colors.white.withOpacity(0.8)))); final responses = snapshot.data!.docs.map((doc) => MoodResponseModel.fromMap(doc.id, doc.data() as Map<String, dynamic>)).toList(); final groupedResponses = groupBy<MoodResponseModel, String>(responses, (response) => DateFormat('yyyy-MM-dd').format(response.timestamp)); final List<Widget> listItems = []; groupedResponses.forEach((dateString, responsesInGroup) {final date = DateTime.parse(dateString); listItems.add(Padding(padding: const EdgeInsets.symmetric(vertical: 16.0, horizontal: 16.0), child: Text(DateFormat.yMMMMd().format(date), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white, shadows: [Shadow(blurRadius: 1.0, color: Colors.black38)])))); for (final response in responsesInGroup) {final time = DateFormat.jm().format(response.timestamp); listItems.add(Padding(padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 6.0), child: ClipRRect(borderRadius: BorderRadius.circular(12), child: BackdropFilter(filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10), child: Container(decoration: BoxDecoration(color: Colors.white.withOpacity(0.2), borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.white.withOpacity(0.3))), child: ListTile(leading: Text(_getEmoji(response.mood), style: const TextStyle(fontSize: 36)), title: Text(response.email, style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white, shadows: [Shadow(blurRadius: 1.0, color: Colors.black45)])), subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('${response.mood} at $time', style: TextStyle(color: Colors.white.withOpacity(0.9))), if (response.prompt.isNotEmpty && response.prompt != 'N/A') Padding(padding: const EdgeInsets.only(top: 4.0), child: Text('Prompt: "${response.prompt}"', style: TextStyle(fontStyle: FontStyle.italic, color: Colors.white.withOpacity(0.8))))])))))));}}); return ListView(children: listItems);});
   }
 }

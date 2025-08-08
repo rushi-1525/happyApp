@@ -1,14 +1,18 @@
-// lib/main.dart
+// lib/main.dart (लोकल नोटिफिकेशन के लिए सही किया हुआ)
 
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:provider/provider.dart';
 
+// <<<--- firebase_messaging को हटा दिया गया है --- >>>
+// <<<--- सिर्फ notification_service को इम्पोर्ट करें --- >>>
+import 'package:happay_flutter/services/notification_service.dart';
+
 // Services और Providers
 import 'package:happay_flutter/services/auth_service.dart';
 import 'package:happay_flutter/providers/auth_provider.dart';
 
-// Screens - सभी स्क्रीन को उनकी अपनी फाइलों से इम्पोर्ट करें
+// Screens
 import 'package:happay_flutter/screens/login_screen.dart';
 import 'package:happay_flutter/screens/signup_screen.dart';
 import 'package:happay_flutter/screens/admin_screen.dart';
@@ -19,26 +23,41 @@ import 'package:happay_flutter/firebase_options.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
+  
+  try {
+    // <<<--- main फंक्शन को यहाँ सरल बना दिया गया है --- >>>
+    
+    // 1. फायरबेस को इनिशियलाइज़ करें
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    );
+    print('Firebase initialized successfully');
+
+    // 2. हमारी लोकल नोटिफिकेशन सर्विस को इनिशियलाइज़ करें
+    await NotificationService.instance.init();
+    print('Notification service initialized successfully');
+
+  } catch (e) {
+    print('Initialization error: $e');
+  }
+  
   runApp(const MyApp());
 }
+
+// <<<--- _setupFcm() फंक्शन को हटा दिया गया है क्योंकि उसकी अब जरूरत नहीं है --- >>>
+
 
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
 
   @override
   Widget build(BuildContext context) {
+    // आपका MyApp विजेट बिल्कुल सही है, इसमें कोई बदलाव नहीं
     return MultiProvider(
       providers: [
-        // 1. पहले AuthService को रजिस्टर करें
         Provider<AuthService>(create: (_) => AuthService()),
-        
-        // 2. फिर AuthProvider को बनाएं और उसे AuthService दें
         ChangeNotifierProvider<AuthProvider>(
           create: (context) => AuthProvider(
-            // context.read का उपयोग करके ऊपर बनाई गई AuthService को प्राप्त करें
             authService: context.read<AuthService>(),
           ),
         ),
@@ -46,7 +65,7 @@ class MyApp extends StatelessWidget {
       child: MaterialApp(
         debugShowCheckedModeBanner: false,
         title: 'Happay Flutter',
-        theme: ThemeData( // आपका थीम कोड बहुत अच्छा है!
+        theme: ThemeData(
           primarySwatch: Colors.deepPurple,
           visualDensity: VisualDensity.adaptivePlatformDensity,
           fontFamily: 'Roboto',
@@ -60,23 +79,17 @@ class MyApp extends StatelessWidget {
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.deepPurple,
               foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
               padding: const EdgeInsets.symmetric(vertical: 16),
             ),
           )
         ),
-
-        // AuthWrapper को ऐप के होम के रूप में सेट करें
         home: const AuthWrapper(),
-
-        // Named routes - यहाँ से 'const' हटा दिया गया है
         routes: {
           '/login': (context) => LoginScreen(),
-          '/signup': (context) => SignupScreen(),
-          '/admin': (context) => AdminScreen(),
-          '/user': (context) => UserScreen(),
+          '/signup': (context) => const SignupScreen(),
+          '/admin': (context) => const AdminScreen(),
+          '/user': (context) => const UserScreen(),
         },
       ),
     );

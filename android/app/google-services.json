@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "304725982276",
+    "project_id": "happeymood-a06f1",
+    "storage_bucket": "happeymood-a06f1.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:304725982276:android:1aeb6c9176a10c0767d011",
+        "android_client_info": {
+          "package_name": "com.happyApp"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "304725982276-ngqtl9hgfat6k03h1vfi1nuv72bjcgho.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAeID96l9IkBXvvHgb1FnfC1ZpX1wXqpxU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "304725982276-ngqtl9hgfat6k03h1vfi1nuv72bjcgho.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
