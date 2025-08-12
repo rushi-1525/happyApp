@@ -1,4 +1,4 @@
-// lib/screens/admin_screen.dart (नामों के टकराव के लिए सही किया हुआ अंतिम कोड)
+// lib/screens/admin_screen.dart (Supabase इंटीग्रेशन के साथ अंतिम संस्करण)
 
 import 'dart:typed_data';
 import 'dart:ui';
@@ -12,6 +12,8 @@ import 'package:csv/csv.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:file_saver/file_saver.dart';
 import 'package:open_filex/open_filex.dart';
+// <<< --- Supabase पैकेज को इम्पोर्ट करें --- >>>
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:happay_flutter/providers/auth_provider.dart';
 import 'package:happay_flutter/models/mood_response_model.dart';
@@ -47,64 +49,35 @@ class _AdminScreenState extends State<AdminScreen> with TickerProviderStateMixin
     super.dispose();
   }
   
+  // आपका CSV एक्सपोर्ट का लॉजिक वैसा ही है
   Future<void> _exportToCsv() async {
     if (!kIsWeb) {
       var status = await Permission.storage.status;
-      if (!status.isGranted) {
-        status = await Permission.storage.request();
-      }
+      if (!status.isGranted) status = await Permission.storage.request();
       if (!status.isGranted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Storage permission is required.'), behavior: SnackBarBehavior.floating));
         return;
       }
     }
-    
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Exporting data...'), behavior: SnackBarBehavior.floating));
-    
     final querySnapshot = await FirebaseFirestore.instance.collection('moodResponses').orderBy('timestamp', descending: true).get();
     final responses = querySnapshot.docs.map((doc) => MoodResponseModel.fromMap(doc.id, doc.data())).toList();
-    
     if (responses.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No data to export.'), behavior: SnackBarBehavior.floating));
       return;
     }
-
     List<List<dynamic>> rows = [];
     rows.add(['Date', 'Time', 'Email', 'Name', 'Mood', 'Prompt']);
     for (var res in responses) {
-      rows.add([
-        DateFormat('yyyy-MM-dd').format(res.timestamp),
-        DateFormat.jm().format(res.timestamp),
-        res.email,
-        res.userName ?? 'N/A',
-        res.mood,
-        res.prompt.isNotEmpty ? res.prompt : 'N/A'
-      ]);
+      rows.add([DateFormat('yyyy-MM-dd').format(res.timestamp), DateFormat.jm().format(res.timestamp), res.email, res.userName ?? 'N/A', res.mood, res.prompt.isNotEmpty ? res.prompt : 'N/A']);
     }
-
     String csv = const ListToCsvConverter().convert(rows);
-    
     try {
       String fileName = 'mood_responses_${DateFormat('yyyyMMdd_HHmmss').format(DateTime.now())}.csv';
       final bytes = Uint8List.fromList(csv.codeUnits);
-      
-      String? path = await FileSaver.instance.saveFile(
-        name: fileName,
-        bytes: bytes,
-        ext: 'csv',
-        mimeType: MimeType.csv,
-      );
-      
+      String? path = await FileSaver.instance.saveFile(name: fileName, bytes: bytes, ext: 'csv', mimeType: MimeType.csv);
       if (path != null || kIsWeb) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text('File saved to Downloads'),
-            duration: const Duration(seconds: 5),
-            action: (!kIsWeb && path != null) 
-              ? SnackBarAction(label: 'OPEN', onPressed: () => OpenFilex.open(path))
-              : null,
-          )
-        );
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: const Text('File saved to Downloads'), duration: const Duration(seconds: 5), action: (!kIsWeb && path != null) ? SnackBarAction(label: 'OPEN', onPressed: () => OpenFilex.open(path)) : null));
       } else {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('File saving cancelled.'), behavior: SnackBarBehavior.floating));
       }
@@ -126,11 +99,43 @@ class _AdminScreenState extends State<AdminScreen> with TickerProviderStateMixin
     _showCustomDialog(title: 'Invite User', content: TextField(controller: inviteEmailController, decoration: const InputDecoration(labelText: 'User Email', border: OutlineInputBorder(), prefixIcon: Icon(Icons.email_outlined))), onConfirm: () async {if (inviteEmailController.text.isNotEmpty) {await FirebaseFirestore.instance.collection('users').add({'email': inviteEmailController.text.trim().toLowerCase(), 'role': 'user', 'invitedBy': 'admin', 'createdAt': FieldValue.serverTimestamp()}); Navigator.of(context).pop(); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('User invited successfully!'), backgroundColor: Colors.green));}});
   }
 
-  void _showSendPromptDialog() {
+  // <<< --- इस फंक्शन को Supabase का उपयोग करने के लिए बदल दिया गया है --- >>>
+void _showSendPromptDialog() {
     final promptTextController = TextEditingController();
-    _showCustomDialog(title: 'Send Custom Prompt', content: TextField(controller: promptTextController, decoration: const InputDecoration(labelText: 'Type your prompt here', border: OutlineInputBorder(), prefixIcon: Icon(Icons.message_outlined))), onConfirm: () async {if (promptTextController.text.isNotEmpty) {await FirebaseFirestore.instance.collection('notifications').add({'message': promptTextController.text.trim(), 'timestamp': FieldValue.serverTimestamp(), 'active': true}); Navigator.of(context).pop(); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Mood prompt sent!'), backgroundColor: Colors.green));}});
-  }
+    _showCustomDialog(
+      title: 'Send Custom Prompt',
+      content: TextField(
+        controller: promptTextController,
+        decoration: const InputDecoration(labelText: 'Type your prompt here', border: OutlineInputBorder(), prefixIcon: Icon(Icons.message_outlined)),
+      ),
+      onConfirm: () async {
+        if (promptTextController.text.isNotEmpty) {
+          final message = promptTextController.text.trim();
+          
+          try {
+            // चरण 1: प्रॉम्प्ट को Firebase में सेव करें (ताकि ऐप उसे पढ़ सके)
+            await FirebaseFirestore.instance.collection('notifications').add({
+              'message': message,
+              'timestamp': FieldValue.serverTimestamp(),
+              'active': true,
+            });
 
+            // चरण 2: Supabase को सिग्नल भेजें (ताकि नोटिफिकेशन भेजा जा सके)
+            await Supabase.instance.client.from('prompts').insert({
+              'message': message,
+            });
+
+            Navigator.of(context).pop();
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Prompt and notification sent!'), backgroundColor: Colors.green));
+          
+          } catch (e) {
+            Navigator.of(context).pop();
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: ${e.toString()}'), backgroundColor: Colors.red));
+          }
+        }
+      },
+    );
+  }
   Future<void> _handleLogout() async {
     await context.read<AuthProvider>().signOut();
   }

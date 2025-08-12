@@ -1,10 +1,10 @@
-// lib/providers/auth_provider.dart (पुश नोटिफिकेशन के लिए अपडेट किया हुआ)
+// lib/providers/auth_provider.dart (लॉजिकल एरर के लिए सही किया हुआ)
 
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:firebase_auth/firebase_auth.dart' as firebase;
-import 'package:cloud_firestore/cloud_firestore.dart'; // <<<--- जोड़ें
-import 'package:firebase_messaging/firebase_messaging.dart'; // <<<--- जोड़ें
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:happay_flutter/models/user_model.dart';
 import 'package:happay_flutter/services/auth_service.dart';
 
@@ -17,8 +17,7 @@ class AuthProvider extends ChangeNotifier {
   String? _error;
 
   AuthProvider({required AuthService authService}) : _authService = authService {
-    _authStateSubscription =
-        _authService.authStateChanges.listen(_onAuthStateChanged);
+    _authStateSubscription = _authService.authStateChanges.listen(_onAuthStateChanged);
     
     Future.delayed(const Duration(seconds: 10), () {
       if (_isLoading) {
@@ -44,31 +43,31 @@ class AuthProvider extends ChangeNotifier {
     if (firebaseUser == null) {
       _userModel = null;
       _isLoading = false;
-      notifyListeners();
     } else {
       await _fetchAndSetUser(firebaseUser.uid);
-      // <<<--- लॉग इन होने के बाद टोकन को सेव करें --- >>>
-      await _saveTokenToDatabase(firebaseUser.uid);
+      if (_userModel != null) {
+        await _saveTokenToDatabase(firebaseUser.uid);
+      }
       _isLoading = false;
-      notifyListeners();
     }
+    notifyListeners();
   }
   
-  // <<<--- यह नया फंक्शन जोड़ें --- >>>
   Future<void> _saveTokenToDatabase(String uid) async {
     try {
-      final token = await FirebaseMessaging.instance.getToken();
+      final fcm = FirebaseMessaging.instance;
+      await fcm.requestPermission();
+      final token = await fcm.getToken();
+      
       if (token != null) {
-        // user डॉक्यूमेंट को अपडेट करें, अगर वह मौजूद नहीं है तो उसे बनाएं नहीं
-        await FirebaseFirestore.instance.collection('users').doc(uid).update({
+        await FirebaseFirestore.instance.collection('users').doc(uid).set({
           'fcmToken': token,
           'lastTokenUpdate': FieldValue.serverTimestamp(),
-        });
+        }, SetOptions(merge: true));
         print('FCM token saved to Firestore for user: $uid');
       }
     } catch (e) {
       print("Failed to save FCM token: $e");
-      // यहाँ हम एरर को अनदेखा कर सकते हैं ताकि ऐप क्रैश न हो
     }
   }
 
@@ -77,25 +76,20 @@ class AuthProvider extends ChangeNotifier {
       _userModel = await _authService.getUserProfile(uid);
     } catch (e) {
       print("Failed to fetch user profile: $e");
-      await signOut();
+      await _authService.signOut();
       _userModel = null;
     }
   }
 
   Future<void> signIn(String email, String password) async {
-    await _performAuthAction(() async {
-      await _authService.signInWithEmailAndPassword(email, password);
-    });
+    await _performAuthAction(() => _authService.signInWithEmailAndPassword(email, password));
   }
 
   Future<void> signUp(String name, String email, String password) async {
-    await _performAuthAction(() async {
-      await _authService.signUpWithEmailAndPassword(name, email, password);
-    });
+    await _performAuthAction(() => _authService.signUpWithEmailAndPassword(name, email, password));
   }
 
   Future<void> signOut() async {
-    // <<<--- साइन आउट होने पर टोकन को हटाने का लॉजिक जोड़ें --- >>>
     if (_userModel != null) {
       try {
         await FirebaseFirestore.instance.collection('users').doc(_userModel!.uid).update({
@@ -109,16 +103,20 @@ class AuthProvider extends ChangeNotifier {
     await _authService.signOut();
   }
 
+  // <<< --- इस फंक्शन को यहाँ पूरी तरह से ठीक कर दिया गया है --- >>>
   Future<void> _performAuthAction(Future<void> Function() action) async {
     _isLoading = true;
     _error = null;
     notifyListeners();
     try {
       await action();
+      // सफल होने पर, _isLoading को false पर सेट करने का काम _onAuthStateChanged करेगा
     } catch (e) {
       _error = e.toString().replaceFirst('Exception: ', '');
-      _isLoading = false;
+      // <<<--- एरर आने पर लोडर को बंद करें --- >>>
+      _isLoading = false; 
       notifyListeners();
     }
+    // finally ब्लॉक की अब कोई ज़रूरत नहीं है
   }
 }

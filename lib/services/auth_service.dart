@@ -1,8 +1,7 @@
-// lib/services/auth_service.dart
-
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:happay_flutter/models/user_model.dart';
+import 'package:shared_preferences/shared_preferences.dart'; // <<< --- 1. इसे इम्पोर्ट करें
 
 class AuthService {
   final FirebaseAuth _auth = FirebaseAuth.instance;
@@ -14,10 +13,17 @@ class AuthService {
 
   Future<void> signInWithEmailAndPassword(String email, String password) async {
     try {
-      await _auth.signInWithEmailAndPassword(
+      final userCredential = await _auth.signInWithEmailAndPassword(
         email: email.trim(),
         password: password.trim(),
       );
+
+      // <<< --- 2. लॉगिन सफल होने पर UID सेव करें --- >>>
+      if (userCredential.user != null) {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('user_id', userCredential.user!.uid);
+        print('AuthService: User ID (${userCredential.user!.uid}) saved to local storage.');
+      }
     } on FirebaseAuthException catch (e) {
       throw Exception('Login Failed: ${e.message}');
     } catch (e) {
@@ -33,6 +39,11 @@ class AuthService {
       );
 
       if (userCredential.user != null) {
+        // <<< --- 3. साइन-अप सफल होने पर UID सेव करें --- >>>
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('user_id', userCredential.user!.uid);
+        print('AuthService: User ID (${userCredential.user!.uid}) saved to local storage.');
+
         final userModel = UserModel(
           uid: userCredential.user!.uid,
           name: name,
@@ -51,23 +62,27 @@ class AuthService {
   }
   
   Future<bool> isEmailInvited(String email) async {
-
     return true;
   }
 
 
   Future<void> signOut() async {
     try {
+      // <<< --- 4. साइन-आउट होने पर UID हटा दें --- >>>
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('user_id');
+      print('AuthService: User ID removed from local storage.');
+
       await _auth.signOut();
     } catch (e) {
       throw Exception('Failed to sign out.');
     }
   }
+
   Future<UserModel> getUserProfile(String uid) async {
     try {
       final userDoc = await _firestore.collection('users').doc(uid).get();
       if (userDoc.exists) {
-        // <<<--- अब यह कॉल सही है क्योंकि fromMap को सिर्फ एक आर्गुमेंट चाहिए
         return UserModel.fromMap(userDoc.data()!);
       } else {
         throw Exception('User profile not found in the database.');

@@ -118,7 +118,6 @@ class _UserScreenState extends State<UserScreen> with TickerProviderStateMixin {
           if (mounted) {
             setState(() { _promptMessage = newMessage; });
             if (newMessage.isNotEmpty && newMessage != _lastShownPromptMessage) {
-              NotificationService.instance.showNotification(id: 0, title: '📝 New Mood Prompt!', body: newMessage);
               WidgetsBinding.instance.addPostFrameCallback((_) async {
                 if (mounted) {
                   _showPromptDialog();
